@@ -368,7 +368,7 @@ async def rules_edit(message: types.Message, state: FSMContext):
 # --- АУРА ---
 AURA_COOLDOWN = 3600  # 1 час
 
-@dp.message(default_state, F.text.regexp(r"^\s*!нафармить\s+ауру\s*$", re.IGNORECASE))
+@dp.message(default_state, F.text.regexp(r"^\s*!нафармить\s+ауру\s*$"))
 async def aura(message: types.Message):
     uid = str(message.from_user.id)
     entry = data["aura"].get(uid)
