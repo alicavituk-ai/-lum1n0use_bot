@@ -1,469 +1,352 @@
+# -*- coding: utf-8 -*-
 import asyncio
-import logging
-import os
 import json
-import time
+import os
 import random
-import re
+import time
 
-from aiogram import Bot, Dispatcher, types, F
-from aiogram.filters import Command
+from aiogram import Bot, Dispatcher, F
+from aiogram.filters import CommandStart, StateFilter, default_state
 from aiogram.fsm.context import FSMContext
-from aiogram.fsm.state import State, StatesGroup, default_state
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
+
+# ---------- настройки ----------
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
-
+ADMIN_ID = int(os.getenv("ADMIN_ID", "0") or 0)
 GROUP_LINK = "https://t.me/+tMVps6HPlmxjMjEy"
 DATA_FILE = "bot_data.json"
 
-DEFAULT_RULES = (
-    "правила нашего флуда\n\n"
-    "1. без оскорблений. шутливые подколы разрешены только если вы друзья и оба не против. если человеку неприятно — шутка прекращается.\n"
-    "2. конфликты решаются только в личных сообщениях. не устраивайте драмы и скандалы в чате.\n"
-    "3. запрещен контент 18+, а также жестокость и шок-контент.\n"
-    "4. без спама и рекламы своих каналов или ботов без разрешения админов.\n"
-    "5. не засоряйте чат бесконечными длинными голосовыми.\n"
-    "6. слушай админов, если не согласен — пиши в лс\n\n"
-    "за нарушение правил вам выдается варн, мут или бан, это зависит от решения админа и ситуации"
-)
-
-ADMIN_TEXT = (
-    "👑 администрация\n\n"
-    "💫 владелец 1/1 @lilili_777\n"
-    "— следит за всем происходящим в чате, самый главный, меняется только в крайнем случае\n\n"
-    "💫 совладелец 1/1 @rassrots\n"
-    "— помогает владельцу, на нем те же обязанности, что и у владельца\n\n"
-    "💫 монтажер 0/?\n"
-    "— придумывает идеи для видео, осуществляет их в реальность, продвигает флуд\n\n"
-    "💫 админ по нью 0/3\n"
-    "— принимает нью в чат, помогает влиться в коллектив\n\n"
-    "!примечание: у администрации норма немного выше, чтобы был актив, она составляет 120 сообщений в неделю\n\n"
-    "как проходит отбор в админку?!\n"
-    "— первую неделю ты проходишь «стажировку», если все проходит замечательно и ты выполняешь все свои обязанности, то тебя утверждают"
-)
-
-CLEANS_TEXT = (
-    "🧹 чистки\n\n"
-    "норма — 100 сообщений в неделю\n\n"
-    "чистки будут проводиться каждое воскресенье в 16:00 по московскому времени\n\n"
-    "если недобор до 15 сообщений — вам выдают варн на 15 дней\n"
-    "если больше 15 — вам дают бан"
-)
-
-COMMANDS_TEXT = (
-    "⌨️ команды\n\n"
-    "!правила — показывает правила чата\n"
-    "!нафармить ауру — выбивает рандомную ауру от 1 до 100000, фармить можно раз в час. вся аура складывается и по ней строится топ\n\n"
-    "(для владельца)\n"
-    "+роль название | фандом — добавляет роль в список\n"
-    "-роль название | фандом — убирает роль из списка\n"
-    "+правила — меняет правила (новый текст — следующим сообщением)\n"
-    "-правила — показывает текущие правила"
-)
+if not BOT_TOKEN:
+    raise RuntimeError("нет переменной BOT_TOKEN! добавь её в Railway во вкладке Variables")
+if not ADMIN_ID:
+    raise RuntimeError("нет переменной ADMIN_ID! добавь её в Railway во вкладке Variables")
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-# --- СОХРАНЕНИЕ ДАННЫХ (роли, правила, аура переживают перезапуск) ---
-data = {"roles": {}, "rules": DEFAULT_RULES, "aura": {}}
+# ---------- данные ----------
 
 def load_data():
-    global data
+    base = {
+        "aura": {},     # id пользователя: {"sum", "count", "best", "name"}
+        "aura_cd": {},  # id пользователя: время последнего фарма
+        "roles": [],    # {"name", "role", "fandom"}
+        "pending": {},  # анкеты, ждущие решения админа
+    }
     try:
         with open(DATA_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        data.setdefault("roles", {})
-        data.setdefault("rules", DEFAULT_RULES)
-        data.setdefault("aura", {})
+            base.update(json.load(f))
     except Exception:
         pass
+    return base
 
 def save_data():
-    try:
-        with open(DATA_FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
-    except Exception as e:
-        logging.error(f"Не удалось сохранить данные: {e}")
+    with open(DATA_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
 
-load_data()
+data = load_data()
 
-pending_join = {}  # заявки на вступление: user_id -> данные
+# ---------- тексты ----------
+
+WELCOME_TEXT = (
+    "приветик! это фандомный бот\n"
+    "выбирай, что нужно, кнопками ниже 👇\n"
+    "а ещё в чате работают команды (начинаются с !)"
+)
+
+RULES_TEXT = (
+    "📜 правила:\n"
+    "1. быть вежливым\n"
+    "2. не спамить и не флудить\n"
+    "3. не оскорблять участников\n"
+    "4. слушать админов\n"
+    "5. админ всегда прав 😌"
+)
+
+COMMANDS_TEXT = (
+    "⚙️ команды:\n"
+    "\n"
+    "!правила — показывает правила\n"
+    "!нафармить ауру — выбивает рандомную ауру от 1 до 100000, фармить можно раз в час. вся аура складывается и по ней строится топ\n"
+    "!топ фармеров ауры — показывает топ всех, кто фармил ауру\n"
+    "!список ролей — показывает все роли в чате\n"
+    "\n"
+    "заявки на вступление и сообщения из поддержки приходят владельцу бота в личку"
+)
+
+# ---------- клавиатура ----------
+
+def menu_kb():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🚪 хочу вступить", callback_data="menu:join")],
+        [
+            InlineKeyboardButton(text="📜 роли", callback_data="menu:roles"),
+            InlineKeyboardButton(text="✅ правила", callback_data="menu:rules"),
+        ],
+        [InlineKeyboardButton(text="⚙️ команды", callback_data="menu:commands")],
+        [
+            InlineKeyboardButton(text="💬 поддержка", callback_data="menu:support"),
+            InlineKeyboardButton(text="🛡 заявка на админку", callback_data="menu:admin"),
+        ],
+    ])
+
+def roles_text():
+    if not data["roles"]:
+        return "пока ролей нет!! они появятся, когда одобрит первую заявку на вступление"
+    lines = ["📜 список ролей"]
+    by_fandom = {}
+    for r in data["roles"]:
+        by_fandom.setdefault(r["fandom"], []).append(r)
+    for fandom, rs in by_fandom.items():
+        lines.append(f"\n{fandom}:")
+        for r in rs:
+            lines.append(f"• {r['name']} — {r['role']}")
+    return "\n".join(lines)
+
+def name_of(user):
+    return "@" + user.username if user.username else user.full_name
+
+# ---------- состояния ----------
 
 class JoinForm(StatesGroup):
     role = State()
     source = State()
-    reason = State()
+    why = State()
+
+class SupportForm(StatesGroup):
+    text = State()
 
 class AdminForm(StatesGroup):
-    position = State()
-    role = State()
-    reason = State()
+    text = State()
 
-class Extra(StatesGroup):
-    support = State()
-    rules_edit = State()
+# ---------- старт и меню ----------
 
-# --- КЛАВИАТУРЫ ---
-def main_kb():
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🎭 список ролей", callback_data="menu_roles")],
-        [InlineKeyboardButton(text="👑 администрация", callback_data="menu_admins")],
-        [InlineKeyboardButton(text="🧹 чистки", callback_data="menu_cleans")],
-        [InlineKeyboardButton(text="📜 правила", callback_data="menu_rules")],
-        [InlineKeyboardButton(text="🚪 хочу вступить", callback_data="menu_join")],
-        [InlineKeyboardButton(text="⌨️ команды", callback_data="menu_commands")],
-        [InlineKeyboardButton(text="💬 поддержка", callback_data="menu_support")],
-    ])
+@dp.message(CommandStart())
+async def start(message: Message):
+    await message.answer(WELCOME_TEXT, reply_markup=menu_kb())
 
-def back_kb(cb="back_main", extra_row=None):
-    rows = []
-    if extra_row:
-        rows.append(extra_row)
-    rows.append([InlineKeyboardButton(text="⬅️ назад", callback_data=cb)])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+@dp.callback_query(F.data == "menu:roles")
+async def menu_roles(cb: CallbackQuery):
+    await cb.message.answer(roles_text())
+    await cb.answer()
 
-def roles_text():
-    if not data["roles"]:
-        return "🎭 список ролей\n\nролей пока нет. владелец добавляет их командой:\n+роль название | фандом"
-    lines = ["🎭 список ролей\n"]
-    for fandom in sorted(data["roles"].keys()):
-        lines.append(f"📌 {fandom}:")
-        for r in data["roles"][fandom]:
-            lines.append(f"• {r}")
-        lines.append("")
-    return "\n".join(lines).strip()
+@dp.callback_query(F.data == "menu:rules")
+async def menu_rules(cb: CallbackQuery):
+    await cb.message.answer(RULES_TEXT)
+    await cb.answer()
 
-def role_taken(text: str) -> bool:
-    t = text.lower().strip()
-    for roles in data["roles"].values():
-        for r in roles:
-            rr = r.lower().strip()
-            if rr and (rr in t or t in rr):
-                return True
-    return False
+@dp.callback_query(F.data == "menu:commands")
+async def menu_commands(cb: CallbackQuery):
+    await cb.message.answer(COMMANDS_TEXT)
+    await cb.answer()
 
-def parse_role(text: str):
-    # "название | фандом" или "название, фандом" — иначе фандом = без фандома
-    if "|" in text:
-        name, fandom = text.split("|", 1)
-    elif "," in text:
-        name, fandom = text.split(",", 1)
-    else:
-        name, fandom = text, "без фандома"
-    return name.strip(), fandom.strip()
+# ---------- анкета на вступление ----------
 
-# --- СТАРТ ---
-@dp.message(Command("start"))
-async def cmd_start(message: types.Message, state: FSMContext):
-    await state.clear()
-    await message.answer(
-        "всем привет!! на связи LUMINOUSE FLOOD, мы очень рады что вы выбрали именно нас\n\n"
-        "ниже — вкладки, выбирай что нужно:",
-        reply_markup=main_kb()
-    )
-
-# --- НАВИГАЦИЯ ---
-@dp.callback_query(F.data == "back_main")
-async def back_main(callback: types.CallbackQuery, state: FSMContext):
-    await state.clear()
-    await callback.message.edit_text("главное меню:", reply_markup=main_kb())
-    await callback.answer()
-
-@dp.callback_query(F.data == "menu_roles")
-async def menu_roles(callback: types.CallbackQuery):
-    await callback.message.edit_text(roles_text(), reply_markup=back_kb())
-    await callback.answer()
-
-@dp.callback_query(F.data == "menu_admins")
-async def menu_admins(callback: types.CallbackQuery):
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🌟 хочу стать админом", callback_data="want_admin")],
-        [InlineKeyboardButton(text="⬅️ назад", callback_data="back_main")]
-    ])
-    await callback.message.edit_text(ADMIN_TEXT, reply_markup=kb)
-    await callback.answer()
-
-@dp.callback_query(F.data == "menu_cleans")
-async def menu_cleans(callback: types.CallbackQuery):
-    await callback.message.edit_text(CLEANS_TEXT, reply_markup=back_kb())
-    await callback.answer()
-
-@dp.callback_query(F.data == "menu_rules")
-async def menu_rules(callback: types.CallbackQuery):
-    await callback.message.edit_text(data["rules"], reply_markup=back_kb())
-    await callback.answer()
-
-@dp.callback_query(F.data == "menu_commands")
-async def menu_commands(callback: types.CallbackQuery):
-    await callback.message.edit_text(COMMANDS_TEXT, reply_markup=back_kb())
-    await callback.answer()
-
-@dp.callback_query(F.data == "menu_support")
-async def menu_support(callback: types.CallbackQuery, state: FSMContext):
-    await state.set_state(Extra.support)
-    await callback.message.edit_text(
-        "💬 поддержка\n\n"
-        "сюда вы можете написать что угодно! отзыв о флуде, высказать свое мнение, пожаловаться на участников, это анонимно!!\n\n"
-        "просто напиши свое сообщение — я передам его владельцу анонимно.",
-        reply_markup=back_kb()
-    )
-    await callback.answer()
-
-# --- АНКЕТА АДМИНА ---
-@dp.callback_query(F.data == "want_admin")
-async def want_admin(callback: types.CallbackQuery, state: FSMContext):
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="монтажер", callback_data="pos_montager"),
-         InlineKeyboardButton(text="совладелец", callback_data="pos_sov")],
-        [InlineKeyboardButton(text="админ по нью", callback_data="pos_new")],
-        [InlineKeyboardButton(text="⬅️ назад", callback_data="back_main")]
-    ])
-    await callback.message.edit_text("каким админом ты хочешь стать?", reply_markup=kb)
-    await state.set_state(AdminForm.position)
-    await callback.answer()
-
-@dp.callback_query(AdminForm.position, F.data.startswith("pos_"))
-async def admin_pos(callback: types.CallbackQuery, state: FSMContext):
-    positions = {"pos_montager": "монтажер", "pos_sov": "совладелец", "pos_new": "админ по нью"}
-    await state.update_data(position=positions.get(callback.data, "неизвестно"))
-    await callback.message.edit_text("какая твоя роль?\n(напиши роль и фандом)")
-    await state.set_state(AdminForm.role)
-    await callback.answer()
-
-@dp.message(AdminForm.role)
-async def admin_role(message: types.Message, state: FSMContext):
-    await state.update_data(role=(message.text or "").strip())
-    await message.answer("почему захотел стать админом?")
-    await state.set_state(AdminForm.reason)
-
-@dp.message(AdminForm.reason)
-async def admin_reason(message: types.Message, state: FSMContext):
-    d = await state.get_data()
-    text = (
-        "📋 заявка на админство!\n\n"
-        f"1. позиция: {d.get('position')}\n"
-        f"2. роль: «{d.get('role')}»\n"
-        f"3. почему: «{message.text}»\n\n"
-        f"👤 @{message.from_user.username} (ID: {message.from_user.id})"
-    )
-    try:
-        await bot.send_message(chat_id=ADMIN_ID, text=text)
-    except Exception as e:
-        logging.error(f"Ошибка отправки админу: {e}")
-    await message.answer("твоя анкета отправлена!! если тебя утвердят, с тобой свяжутся.")
-    await state.clear()
-
-# --- АНКЕТА НА ВСТУПЛЕНИЕ ---
-@dp.callback_query(F.data == "menu_join")
-async def menu_join(callback: types.CallbackQuery, state: FSMContext):
+@dp.callback_query(F.data == "menu:join")
+async def join_start(cb: CallbackQuery, state: FSMContext):
     await state.set_state(JoinForm.role)
-    await callback.message.edit_text(
-        "отлично!! тогда выбирай роль и заполняй анкету:\n\n"
-        "1. какую роль ты выбрал?\n(обязательно укажи, из какого она фандома)"
-    )
-    await callback.answer()
+    await cb.message.answer("анкета на вступление! в любой момент можно написать «отмена»\n\n1/3. какую роль хочешь?")
+    await cb.answer()
 
-@dp.message(JoinForm.role)
-async def join_role(message: types.Message, state: FSMContext):
-    text = (message.text or "").strip()
-    if not text:
+@dp.message(JoinForm.role, F.text)
+async def join_role(message: Message, state: FSMContext):
+    if message.text.lower() == "отмена":
+        await state.clear()
+        await message.answer("ладно, отменили", reply_markup=menu_kb())
         return
-    if role_taken(text):
-        await message.answer("эта роль уже занята!! выбери другую.")
-        return
-    await state.update_data(role=text)
-    await message.answer("2. откуда вы нас нашли?")
+    await state.update_data(role=message.text)
     await state.set_state(JoinForm.source)
+    await message.answer("2/3. откуда нашёл наш бот?")
 
-@dp.message(JoinForm.source)
-async def join_source(message: types.Message, state: FSMContext):
-    await state.update_data(source=(message.text or "").strip())
-    await message.answer("3. почему решили вступить?")
-    await state.set_state(JoinForm.reason)
-
-@dp.message(JoinForm.reason)
-async def join_reason(message: types.Message, state: FSMContext):
-    d = await state.get_data()
-    uid = message.from_user.id
-    pending_join[str(uid)] = {
-        "user_id": uid,
-        "username": message.from_user.username,
-        "role": d.get("role", ""),
-        "source": d.get("source", ""),
-        "reason": (message.text or "").strip(),
-    }
-    text = (
-        "📋 новая заявка на вступление!\n\n"
-        f"1. «{d.get('role')}»\n"
-        f"2. «{d.get('source')}»\n"
-        f"3. «{message.text}»\n\n"
-        f"👤 @{message.from_user.username} (ID: {uid})"
-    )
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✅ принять", callback_data=f"jyes_{uid}"),
-         InlineKeyboardButton(text="❌ отклонить", callback_data=f"jno_{uid}")]
-    ])
-    try:
-        await bot.send_message(chat_id=ADMIN_ID, text=text, reply_markup=kb)
-    except Exception as e:
-        logging.error(f"Ошибка отправки админу: {e}")
-    await message.answer("твоя анкета отправлена, когда админ ее примет, сюда придет ссылка на группу")
-    await state.clear()
-
-@dp.callback_query(F.data.startswith("jyes_"))
-async def join_accept(callback: types.CallbackQuery):
-    uid = callback.data.split("_")[1]
-    app = pending_join.get(uid)
-    if not app:
-        await callback.answer("Заявка не найдена.", show_alert=True)
+@dp.message(JoinForm.source, F.text)
+async def join_source(message: Message, state: FSMContext):
+    if message.text.lower() == "отмена":
+        await state.clear()
+        await message.answer("ладно, отменили", reply_markup=menu_kb())
         return
-    role_name, fandom = parse_role(app["role"])
-    if role_name and role_name not in data["roles"].get(fandom, []):
-        data["roles"].setdefault(fandom, []).append(role_name)
-        save_data()
+    await state.update_data(source=message.text)
+    await state.set_state(JoinForm.why)
+    await message.answer("3/3. почему хочешь вступить?")
+
+@dp.message(JoinForm.why, F.text)
+async def join_why(message: Message, state: FSMContext):
+    if message.text.lower() == "отмена":
+        await state.clear()
+        await message.answer("ладно, отменили", reply_markup=menu_kb())
+        return
+    answers = await state.get_data()
+    uid = message.from_user.id
+    data["pending"][str(uid)] = {
+        "name": name_of(message.from_user),
+        "role": answers["role"],
+        "source": answers["source"],
+        "why": message.text,
+    }
+    save_data()
+    await state.clear()
+    text = (
+        "📋 новая заявка на вступление!\n"
+        f"от: {name_of(message.from_user)} (id: {uid})\n"
+        f"1. роль: {answers['role']}\n"
+        f"2. откуда нашёл: {answers['source']}\n"
+        f"3. почему: {message.text}"
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ принять", callback_data=f"app:ok:{uid}"),
+        InlineKeyboardButton(text="❌ отклонить", callback_data=f"app:no:{uid}"),
+    ]])
     try:
-        await bot.send_message(chat_id=app["user_id"], text=f"поздравляю, тебя приняли во флуд!! вот ссылка на группу {GROUP_LINK}")
+        await bot.send_message(ADMIN_ID, text, reply_markup=kb)
     except Exception:
         pass
-    await callback.message.edit_text("✅ заявка принята, роль добавлена в список.")
-    del pending_join[uid]
-    await callback.answer()
+    await message.answer("заявка отправлена! ждём решения владельца 🙏")
 
-@dp.callback_query(F.data.startswith("jno_"))
-async def join_decline(callback: types.CallbackQuery):
-    uid = callback.data.split("_")[1]
-    app = pending_join.get(uid)
-    if app:
-        try:
-            await bot.send_message(chat_id=app["user_id"], text="к сожалению, в этот раз тебе отказали. можешь попробовать снова позже.")
-        except Exception:
-            pass
-        del pending_join[uid]
-    await callback.message.edit_text("❌ заявка отклонена.")
-    await callback.answer()
-
-# --- ПОДДЕРЖКА (анонимно) ---
-@dp.message(Extra.support)
-async def support_forward(message: types.Message, state: FSMContext):
-    text = (message.text or "").strip()
-    if not text:
+@dp.callback_query(F.data.startswith("app:ok:"))
+async def app_ok(cb: CallbackQuery):
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("это может решить только владелец", show_alert=True)
         return
+    uid = cb.data.split(":")[2]
+    entry = data["pending"].pop(uid, None)
+    if entry:
+        data["roles"].append({"name": entry["name"], "role": entry["role"], "fandom": "новенькие"})
+        save_data()
     try:
-        await bot.send_message(chat_id=ADMIN_ID, text=f"📨 сообщение из поддержки (анонимно):\n\n{text}")
-    except Exception as e:
-        logging.error(f"Ошибка отправки админу: {e}")
-    await message.answer("сообщение отправлено!! спасибо, что помогаешь нам стать лучше 💌")
-    await state.clear()
+        await bot.send_message(int(uid), f"тебя приняли! 🎉 вот ссылка на группу: {GROUP_LINK}")
+    except Exception:
+        pass
+    if cb.message:
+        await cb.message.edit_text(cb.message.text + "\n\n✅ принято")
+    await cb.answer("принято")
 
-# --- СМЕНА ПРАВИЛ (владелец) ---
-@dp.message(Extra.rules_edit)
-async def rules_edit(message: types.Message, state: FSMContext):
-    data["rules"] = (message.text or "").strip()
+@dp.callback_query(F.data.startswith("app:no:"))
+async def app_no(cb: CallbackQuery):
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("это может решить только владелец", show_alert=True)
+        return
+    uid = cb.data.split(":")[2]
+    data["pending"].pop(uid, None)
     save_data()
-    await message.answer("✅ правила обновлены!")
-    await state.clear()
+    try:
+        await bot.send_message(int(uid), "пока что отклонили заявку на вступление 😔 попробуй позже!")
+    except Exception:
+        pass
+    if cb.message:
+        await cb.message.edit_text(cb.message.text + "\n\n❌ отклонено")
+    await cb.answer("отклонено")
 
-# --- АУРА ---
-AURA_COOLDOWN = 3600  # 1 час
+# ---------- поддержка (анонимно) ----------
+
+@dp.callback_query(F.data == "menu:support")
+async def support_start(cb: CallbackQuery, state: FSMContext):
+    await state.set_state(SupportForm.text)
+    await cb.message.answer("напиши сообщение — оно придёт владельцу анонимно (без имени). «отмена» — выйти")
+    await cb.answer()
+
+@dp.message(SupportForm.text, F.text)
+async def support_text(message: Message, state: FSMContext):
+    if message.text.lower() == "отмена":
+        await state.clear()
+        await message.answer("ладно, отменили", reply_markup=menu_kb())
+        return
+    await state.clear()
+    try:
+        await bot.send_message(ADMIN_ID, f"💬 сообщение из поддержки (анонимно):\n\n{message.text}")
+    except Exception:
+        pass
+    await message.answer("отправила владельцу! 💌", reply_markup=menu_kb())
+
+# ---------- заявка на админку ----------
+
+@dp.callback_query(F.data == "menu:admin")
+async def admin_start(cb: CallbackQuery, state: FSMContext):
+    await state.set_state(AdminForm.text)
+    await cb.message.answer("напиши пару слов о себе — почему хочешь в админки. «отмена» — выйти")
+    await cb.answer()
+
+@dp.message(AdminForm.text, F.text)
+async def admin_text(message: Message, state: FSMContext):
+    if message.text.lower() == "отмена":
+        await state.clear()
+        await message.answer("ладно, отменили", reply_markup=menu_kb())
+        return
+    await state.clear()
+    try:
+        await bot.send_message(ADMIN_ID, f"🛡 заявка на админку от {name_of(message.from_user)} (id: {message.from_user.id}):\n\n{message.text}")
+    except Exception:
+        pass
+    await message.answer("отправила! владелец с тобой свяжется", reply_markup=menu_kb())
+
+# ---------- фарм ауры ----------
 
 @dp.message(default_state, F.text.regexp(r"^\s*!нафармить\s+ауру\s*$"))
-async def aura(message: types.Message):
+async def farm_aura(message: Message):
     uid = str(message.from_user.id)
-    entry = data["aura"].get(uid)
-    if not entry:
-        entry = {"sum": 0, "best": 0, "count": 0, "last": 0.0,
-                 "name": "@" + message.from_user.username if message.from_user.username else message.from_user.first_name}
     now = time.time()
-    if now - entry.get("last", 0) < AURA_COOLDOWN:
-        left = int(AURA_COOLDOWN - (now - entry.get("last", 0)))
-        mins = left // 60
-        await message.reply(f"ауру можно фармить раз в час!! подожди еще {mins} мин.")
+    last = data["aura_cd"].get(uid, 0)
+    if now - last < 3600:
+        mins = int((3600 - (now - last)) // 60) + 1
+        await message.reply(f"аура пока устала 😴 фармить можно раз в час, попробуй через ~{mins} мин")
         return
-    num = random.randint(1, 100000)
-    entry["sum"] += num
-    entry["best"] = max(entry["best"], num)
+    value = random.randint(1, 100000)
+    entry = data["aura"].get(uid, {"sum": 0, "count": 0, "best": 0, "name": name_of(message.from_user)})
+    entry["sum"] += value
     entry["count"] += 1
-    entry["last"] = now
+    entry["best"] = max(entry["best"], value)
+    entry["name"] = name_of(message.from_user)
     data["aura"][uid] = entry
+    data["aura_cd"][uid] = now
     save_data()
-
-    place = sorted(data["aura"].items(), key=lambda kv: kv[1]["sum"], reverse=True)
-    my_place = [i + 1 for i, (k, v) in enumerate(place) if k == uid][0]
-
-    first_line = f"{num} — мало" if num <= 1000 else str(num)
     await message.reply(
-        f"{first_line}\n"
-        f"фармил ауру: {entry['count']} раз\n"
-        f"лучшая аура: {entry['best']}\n"
-        f"твое место в чате: {my_place}\n"
-        "в следующий раз сможешь нафармить ауру через час"
+        f"✨ тебе выбилось {value} ауры!\n"
+        f"всего ауры: {entry['sum']} | фармил(а): {entry['count']} раз(а) | лучший фарм: {entry['best']}"
     )
 
-# --- ОБЫЧНЫЕ КОМАНДЫ И КОМАНДЫ ВЛАДЕЛЬЦА ---
-@dp.message(default_state, F.text)
-async def commands_handler(message: types.Message, state: FSMContext):
-    text = (message.text or "").strip()
-    low = text.lower()
+# ---------- команды ----------
+
+@dp.message(StateFilter(None), F.text.regexp(r"^\s*!"))
+async def commands_handler(message: Message):
+    low = message.text.lower()
 
     if low.startswith("!правила"):
-        await message.reply(data["rules"])
+        await message.reply(RULES_TEXT)
         return
 
-    if message.from_user.id == ADMIN_ID:
-        if low.startswith("+роль "):
-            role_name, fandom = parse_role(text[6:].strip())
-            if not role_name:
-                await message.reply("формат: +роль название | фандом")
-                return
-            if role_name.lower() in [r.lower() for r in data["roles"].get(fandom, [])]:
-                await message.reply("такая роль уже есть в списке.")
-                return
-            data["roles"].setdefault(fandom, []).append(role_name)
-            save_data()
-            await message.reply(f"✅ роль «{role_name}» добавлена в раздел «{fandom}»")
+    if low.startswith("!топ фармеров ауры"):
+        if not data["aura"]:
+            await message.reply("пока никто не нафармил ауру!! будь первым — !нафармить ауру")
             return
+        place = sorted(data["aura"].items(), key=lambda kv: kv[1]["sum"], reverse=True)
+        lines = ["🏆 топ фармеров ауры\n"]
+        medals = ["🥇", "🥈", "🥉"]
+        for i, (_, e) in enumerate(place[:10]):
+            icon = medals[i] if i < 3 else f"{i + 1}."
+            lines.append(
+                f"{icon} {e.get('name', 'без имени')} — всего ауры: {e['sum']} | "
+                f"фармил(а): {e['count']} раз(а) | лучший фарм: {e['best']}"
+            )
+        await message.reply("\n".join(lines))
+        return
 
-        if low.startswith("-роль "):
-            role_name, fandom = parse_role(text[6:].strip())
-            removed = False
-            for fd in list(data["roles"].keys()):
-                for r in data["roles"][fd]:
-                    if r.lower() == role_name.lower():
-                        data["roles"][fd].remove(r)
-                        removed = True
-                        if not data["roles"][fd]:
-                            del data["roles"][fd]
-                        break
-                if removed:
-                    break
-            if removed:
-                save_data()
-                await message.reply(f"✅ роль «{role_name}» убрана из списка")
-            else:
-                await message.reply("такой роли нет в списке.")
-            return
+    if low.startswith("!список ролей"):
+        await message.reply(roles_text())
+        return
 
-        if low.startswith("+правила"):
-            await state.set_state(Extra.rules_edit)
-            await message.reply("пришли новый текст правил одним сообщением.")
-            return
+# ---------- запуск ----------
 
-        if low.startswith("-правила"):
-            await message.reply(data["rules"])
-            return
-
-    if message.chat.type == "private":
-        await message.answer("не поняла эту команду 🤔 напиши /start, чтобы открыть меню.")
-
-# --- ЗАПУСК ---
 async def main():
-    logging.basicConfig(level=logging.INFO)
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
     try:
         asyncio.run(main())
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, SystemExit):
         print("Бот остановлен")
+    
