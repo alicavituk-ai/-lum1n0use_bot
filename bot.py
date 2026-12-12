@@ -14,6 +14,8 @@ from aiogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
+    MessageEntity,
+    User,
 )
 
 # ---------- настройки ----------
@@ -39,6 +41,8 @@ def load_data():
         "aura_cd": {},
         "roles": [],
         "pending": {},
+        "members": {},        # кто писал в группу: id -> {"name", "username"}
+        "summon_sticker": "", # стикер для зазывов (file_id)
     }
     try:
         with open(DATA_FILE, "r", encoding="utf-8") as f:
@@ -64,10 +68,10 @@ WELCOME_TEXT = (
 RULES_TEXT = (
     "📜 правила:\n"
     "1. быть вежливым\n"
-    "2. не спамить и не флудить\n"
+    "2. не спамить\n"
     "3. не оскорблять участников\n"
     "4. слушать админов\n"
-    "5. админ всегда прав 😌"
+    "5. контент 18+ запрещен 😌"
 )
 
 COMMANDS_TEXT = (
@@ -77,6 +81,7 @@ COMMANDS_TEXT = (
     "!нафармить ауру — выбивает рандомную ауру от 1 до 100000, фармить можно раз в час. вся аура складывается и по ней строится топ\n"
     "!топ фармеров ауры — показывает топ всех, кто фармил ауру\n"
     "!список ролей — показывает все роли в чате\n"
+    "!зазыв — админ отмечает всех участников. можно с текстом: !зазыв и текст\n"
     "\n"
     "заявки на вступление и сообщения из поддержки приходят владельцу бота в личку"
 )
@@ -309,6 +314,61 @@ async def farm_aura(message: Message):
         f"всего ауры: {entry['sum']} | фармил(а): {entry['count']} раз(а) | лучший фарм: {entry['best']}"
     )
 
+# ---------- зазыв ----------
+
+def utf16_len(s):
+    # telegram считает смещения упоминаний в единицах utf-16
+    return len(s.encode("utf-16-le")) // 2
+
+def remember_member(message: Message):
+    u = message.from_user
+    if u and not u.is_bot:
+        data["members"][str(u.id)] = {
+            "name": u.full_name,
+            "username": u.username or "",
+        }
+
+async def send_summon(message: Message, content: str):
+    members = data["members"]
+    if not members:
+        await message.reply("я пока не знаю никого из чата!! люди должны написать хоть одно сообщение, чтобы попасть в зазыв")
+        return
+    if data.get("summon_sticker"):
+        try:
+            await message.answer_sticker(data["summon_sticker"])
+        except Exception:
+            pass
+    items = list(members.items())
+    chunk_size = 25
+    for start in range(0, len(items), chunk_size):
+        chunk = items[start:start + chunk_size]
+        tokens = []
+        entities = []
+        pos = 0
+        for uid, m in chunk:
+            if m.get("username"):
+                tok = "@" + m["username"]
+            else:
+                tok = m.get("name") or "участник"
+            tokens.append(tok)
+            if not m.get("username"):
+                entities.append(MessageEntity(
+                    type="text_mention",
+                    offset=pos,
+                    length=utf16_len(tok),
+                    user=User(id=int(uid), is_bot=False, first_name=m.get("name") or "участник"),
+                ))
+            pos += utf16_len(tok) + 1
+        text = " ".join(tokens) + "\n" + content
+        try:
+            await message.answer(text, entities=entities)
+        except Exception:
+            pass
+    try:
+        await message.delete()
+    except Exception:
+        pass
+
 # ---------- команды ----------
 
 @dp.message(StateFilter(None), F.text.regexp(r"^\s*!"))
@@ -317,6 +377,26 @@ async def commands_handler(message: Message):
 
     if low.startswith("!правила"):
         await message.reply(RULES_TEXT)
+        return
+
+    if low.startswith("!зазыв"):
+        if message.chat.type not in ("group", "supergroup"):
+            await message.reply("зазыв работает только в группе!")
+            return
+        if message.from_user.id != ADMIN_ID:
+            await message.reply("зазыв может запускать только владелец 😌")
+            return
+        rest = message.text[len("!зазыв"):].strip()
+        if low.startswith("!зазыв стикер"):
+            if message.reply_to_message and message.reply_to_message.sticker:
+                data["summon_sticker"] = message.reply_to_message.sticker.file_id
+                save_data()
+                await message.reply("стикер для зазывов сохранён! ✅")
+            else:
+                await message.reply("эта команда должна быть ответом (reply) на стикер!")
+            return
+        content = rest if rest else f"{name_of(message.from_user)} запустил зазыв!"
+        await send_summon(message, content)
         return
 
     if low.startswith("!топ фармеров ауры"):
@@ -339,6 +419,13 @@ async def commands_handler(message: Message):
         await message.reply(roles_text())
         return
 
+# ---------- запоминаем участников группы ----------
+
+@dp.message(F.chat.type.in_({"group", "supergroup"}), F.text)
+async def track_member(message: Message):
+    remember_member(message)
+    save_data()
+
 # ---------- запуск ----------
 
 async def main():
@@ -349,5 +436,4 @@ if __name__ == "__main__":
         asyncio.run(main())
     except (KeyboardInterrupt, SystemExit):
         print("Бот остановлен")
-    
     
