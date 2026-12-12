@@ -6,9 +6,9 @@ import random
 import time
 
 from aiogram import Bot, Dispatcher, F
-from aiogram.filters import CommandStart, StateFilter, default_state
+from aiogram.filters import CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
-from aiogram.fsm.state import State, StatesGroup
+from aiogram.fsm.state import State, StatesGroup, default_state
 from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
@@ -35,10 +35,10 @@ dp = Dispatcher()
 
 def load_data():
     base = {
-        "aura": {},     # id пользователя: {"sum", "count", "best", "name"}
-        "aura_cd": {},  # id пользователя: время последнего фарма
-        "roles": [],    # {"name", "role", "fandom"}
-        "pending": {},  # анкеты, ждущие решения админа
+        "aura": {},
+        "aura_cd": {},
+        "roles": [],
+        "pending": {},
     }
     try:
         with open(DATA_FILE, "r", encoding="utf-8") as f:
@@ -349,4 +349,5 @@ if __name__ == "__main__":
         asyncio.run(main())
     except (KeyboardInterrupt, SystemExit):
         print("Бот остановлен")
+    
     
