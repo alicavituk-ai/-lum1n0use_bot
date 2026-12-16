@@ -20,7 +20,7 @@ from aiogram.types import (
 # ---------- настройки ----------
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0") or 0)
-GROUP_LINK = "https://t.me/+tMVps6HP1mxjMjEy"
+GROUP_LINK = "https://t.me/+tMVps6HPlmxjMjEy"
 DATA_FILE = "bot_data.json"
 
 if not BOT_TOKEN:
@@ -497,8 +497,8 @@ async def commands_handler(message: Message):
         await message.answer(roles_text_full())
         return
 
-# ---------- запоминаем участников группы ----------
-@dp.message(F.chat.type.in_({"group", "supergroup"}), F.text)
+# ---------- запоминаем участников группы (в самом конце!) ----------
+@dp.message(F.chat.type.in_({"group", "supergroup"}), F.text, ~F.text.startswith("!"))
 async def track_member(message: Message):
     remember_member(message)
     save_data()
