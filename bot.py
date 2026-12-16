@@ -6,9 +6,9 @@ import random
 import time
 
 from aiogram import Bot, Dispatcher, F
-from aiogram.filters import CommandStart, StateFilter
+from aiogram.filters import CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.fsm.state import State, StatesGroup, default_state
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
@@ -41,8 +41,8 @@ def load_data():
         "aura_cd": {},
         "roles": ,          # список ролей: {"name": "...", "fandom": "..."}
         "pending": {},
-        "members": {},
-        "summon_sticker": "",
+        "members": {},        # кто писал в группу: id -> {"name", "username"}
+        "summon_sticker": "",  # file_id стикера для зазывов
     }
     try:
         with open(DATA_FILE, "r", encoding="utf-8") as f:
@@ -113,7 +113,6 @@ def roles_text_full():
     if not data["roles"]:
         return "ролей пока нет!! владелец может добавить их командой +роль название фандом"
     
-    # группируем по фандомам
     by_fandom = {}
     for r in data["roles"]:
         fandom = r.get("fandom", "без фандома")
@@ -315,7 +314,7 @@ async def admin_text(message: Message, state: FSMContext):
 
 # ---------- фарм ауры ----------
 
-@dp.message(default_state, F.text.regexp(r"^\s*!нафармить\s+ауру\s*\$"))
+@dp.message(F.text.regexp(r"^\s*!нафармить\s+ауру\s*\$"))
 async def farm_aura(message: Message):
     uid = str(message.from_user.id)
     now = time.time()
@@ -340,14 +339,12 @@ async def farm_aura(message: Message):
 
 # ---------- +роль и -роль ----------
 
-@dp.message(default_state, F.text.regexp(r"^\s*\+роль\s+\S"))
+@dp.message(F.text.regexp(r"^\s*\+роль\s+\S"))
 async def role_add(message: Message):
     if message.from_user.id != ADMIN_ID:
         await message.reply("роли может добавлять только владелец 😌")
         return
     
-    # парсим: +роль название фандом
-    # если фандома нет — ставим "без фандома"
     parts = message.text.strip().split()
     if len(parts) < 3:
         await message.reply("формат: +роль название фандом (например: +роль кобени deathnote)")
@@ -360,7 +357,6 @@ async def role_add(message: Message):
         await message.reply("название и фандом не должны быть длиннее 50 символов")
         return
     
-    # проверка на дубликат по названию
     if any(r["name"] == role_name for r in data["roles"]):
         await message.reply("роль с таким названием уже есть!")
         return
@@ -369,14 +365,14 @@ async def role_add(message: Message):
     save_data()
     await message.reply(f"✅ роль «{role_name}» (фандом: {fandom}) добавлена! всего ролей: {len(data['roles'])}")
 
-@dp.message(default_state, F.text.regexp(r"^\s*\+роль\s*\$"))
+@dp.message(F.text.regexp(r"^\s*\+роль\s*\$"))
 async def role_add_empty(message: Message):
     if message.from_user.id != ADMIN_ID:
         await message.reply("роли может добавлять только владелец 😌")
         return
     await message.reply("напиши так: +роль кобени deathnote — и роль появится в списке")
 
-@dp.message(default_state, F.text.regexp(r"^\s*\-роль\s+\S"))
+@dp.message(F.text.regexp(r"^\s*\-роль\s+\S"))
 async def role_del(message: Message):
     if message.from_user.id != ADMIN_ID:
         await message.reply("роли может убирать только владелец 😌")
@@ -452,7 +448,7 @@ async def send_summon(message: Message, content: str):
 
 # ---------- команды ----------
 
-@dp.message(StateFilter(None), F.text.regexp(r"^\s*!"))
+@dp.message(F.text.regexp(r"^\s*!"))
 async def commands_handler(message: Message):
     low = message.text.lower()
 
