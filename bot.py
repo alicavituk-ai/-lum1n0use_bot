@@ -36,7 +36,7 @@ def load_data():
     base = {
         "aura": {},
         "aura_cd": {},
-        "roles": [],          # список ролей: [{"name": "...", "fandom": "..."}]
+        "roles": [],
         "waiting": {},
         "members": {},
         "summon_sticker": "",
@@ -67,7 +67,7 @@ RULES_TEXT = (
     "2. не спамить и не флудить\n"
     "3. не оскорблять участников\n"
     "4. слушать администраторов\n"
-    "5. контент 18+ запрещен\n"
+    "5. админ всегда прав 😎"
 )
 
 COMMANDS_TEXT = (
@@ -88,7 +88,6 @@ def menu_kb():
             InlineKeyboardButton(text="✅ правила", callback_data="menu:rules"),
         ],
         [
-            InlineKeyboardButton(text="📋 список элементов", callback_data="menu:roles_full"),
             InlineKeyboardButton(text="⚙️ команда", callback_data="menu:commands"),
         ],
         [
@@ -108,21 +107,12 @@ def roles_text_full():
             by_fandom[fandom] = []
         by_fandom[fandom].append(r["name"])
 
-    lines = ["📋 ролик чата (по фандомам):\n"]
+    lines = ["📋 список ролей (по фандомам):\n"]
     for fandom, names in by_fandom.items():
         lines.append(f"🎭 {fandom}:")
         for i, name in enumerate(names, 1):
             lines.append(f"  {i}. {name}")
         lines.append("")
-    return "\n".join(lines)
-
-def roles_text_short():
-    if not data["roles"]:
-        return "ролей пока нет!! владелец может добавить их командой +роль название фандом"
-    lines = ["📋 роли чата:\n"]
-    for i, r in enumerate(data["roles"], 1):
-        fandom_part = f" ({r['fandom']})" if r.get("fandom") else ""
-        lines.append(f"{i}. {r['name']}{fandom_part}")
     return "\n".join(lines)
 
 def name_of(user: User) -> str:
@@ -146,11 +136,6 @@ async def start(message: Message):
     await message.answer(WELCOME_TEXT, reply_markup=menu_kb())
 
 @dp.callback_query(F.data == "menu:roles")
-async def menu_roles_short(cb: CallbackQuery):
-    await cb.message.answer(roles_text_short())
-    await cb.answer()
-
-@dp.callback_query(F.data == "menu:roles_full")
 async def menu_roles_full(cb: CallbackQuery):
     await cb.message.answer(roles_text_full())
     await cb.answer()
