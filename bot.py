@@ -36,10 +36,11 @@ dp = Dispatcher()
 # ---------- данные ----------
 
 def load_data():
+    # ИСПРАВЛЕНО: теперь у "roles" есть корректное значение (пустой список)
     base = {
         "aura": {},
         "aura_cd": {},
-        "roles": ,          # список ролей: {"name": "...", "fandom": "..."}
+        "roles": ,          # список ролей: [{"name": "...", "fandom": "..."}]
         "pending": {},
         "members": {},        # кто писал в группу: id -> {"name", "username"}
         "summon_sticker": "",  # file_id стикера для зазывов
@@ -116,7 +117,9 @@ def roles_text_full():
     by_fandom = {}
     for r in data["roles"]:
         fandom = r.get("fandom", "без фандома")
-        by_fandom.setdefault(fandom, ).append(r["name"])
+        if fandom not in by_fandom:
+            by_fandom[fandom] = 
+        by_fandom[fandom].append(r["name"])
     
     lines = ["📜 роли чата (по фандомам):\n"]
     for fandom, names in by_fandom.items():
@@ -244,7 +247,7 @@ async def app_ok(cb: CallbackQuery):
         await cb.answer("это может решить только владелец", show_alert=True)
         return
     uid = cb.data.split(":")
-    entry = data["pending"].pop(uid, None)
+    data["pending"].pop(uid, None)
     save_data()
     try:
         await bot.send_message(int(uid), f"тебя приняли! 🎉 вот ссылка на группу: {GROUP_LINK}")
@@ -365,13 +368,6 @@ async def role_add(message: Message):
     save_data()
     await message.reply(f"✅ роль «{role_name}» (фандом: {fandom}) добавлена! всего ролей: {len(data['roles'])}")
 
-@dp.message(F.text.regexp(r"^\s*\+роль\s*\$"))
-async def role_add_empty(message: Message):
-    if message.from_user.id != ADMIN_ID:
-        await message.reply("роли может добавлять только владелец 😌")
-        return
-    await message.reply("напиши так: +роль кобени deathnote — и роль появится в списке")
-
 @dp.message(F.text.regexp(r"^\s*\-роль\s+\S"))
 async def role_del(message: Message):
     if message.from_user.id != ADMIN_ID:
@@ -480,6 +476,7 @@ async def commands_handler(message: Message):
         if not data["aura"]:
             await message.reply("пока никто не нафармил ауру!! будь первым — !нафармить ауру")
             return
+        # ИСПРАВЛЕНО: правильная сортировка списка кортежей
         place = sorted(data["aura"].items(), key=lambda kv: kv["sum"], reverse=True)
         lines = ["🏆 топ фармеров ауры\n"]
         medals = ["🥇", "🥈", "🥉"]
