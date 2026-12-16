@@ -39,10 +39,10 @@ def load_data():
     base = {
         "aura": {},
         "aura_cd": {},
-        "roles": [],
+        "roles": ,          # список ролей: {"name": "...", "fandom": "..."}
         "pending": {},
-        "members": {},        # кто писал в группу: id -> {"name", "username"}
-        "summon_sticker": "", # стикер для зазывов (file_id)
+        "members": {},
+        "summon_sticker": "",
     }
     try:
         with open(DATA_FILE, "r", encoding="utf-8") as f:
@@ -60,7 +60,7 @@ data = load_data()
 # ---------- тексты ----------
 
 WELCOME_TEXT = (
-    "приветик! это инфо-бот для вступления в LUMINOUSE FLOOD\n"
+    "приветик! это фандомный бот\n"
     "выбирай, что нужно, кнопками ниже 👇\n"
     "а ещё в чате работают команды (начинаются с !)"
 )
@@ -80,10 +80,12 @@ COMMANDS_TEXT = (
     "!правила — показывает правила\n"
     "!нафармить ауру — выбивает рандомную ауру от 1 до 100000, фармить можно раз в час. вся аура складывается и по ней строится топ\n"
     "!топ фармеров ауры — показывает топ всех, кто фармил ауру\n"
-    "!список ролей — показывает все роли чата\n"
+    "!список ролей — показывает все роли чата с разделением по фандомам\n"
     "!зазыв — админ отмечает всех участников смайликами. можно с текстом: !зазыв и текст\n"
     "\n"
-    "роли добавляет владелец: +роль название — добавить, -роль название — убрать\n"
+    "роли добавляет владелец:\n"
+    "+роль название фандом — добавить роль с фандомом\n"
+    "-роль название — убрать роль по названию\n"
     "\n"
     "заявки на вступление и сообщения из поддержки приходят владельцу бота в личку"
 )
@@ -97,19 +99,41 @@ def menu_kb():
             InlineKeyboardButton(text="📜 роли", callback_data="menu:roles"),
             InlineKeyboardButton(text="✅ правила", callback_data="menu:rules"),
         ],
-        [InlineKeyboardButton(text="⚙️ команды", callback_data="menu:commands")],
+        [
+            InlineKeyboardButton(text="📋 список ролей", callback_data="menu:roles_full"),
+            InlineKeyboardButton(text="⚙️ команды", callback_data="menu:commands"),
+        ],
         [
             InlineKeyboardButton(text="💬 поддержка", callback_data="menu:support"),
             InlineKeyboardButton(text="🛡 заявка на админку", callback_data="menu:admin"),
         ],
     ])
 
-def roles_text():
+def roles_text_full():
     if not data["roles"]:
-        return "ролей пока нет!! владелец может добавить их командой +роль название"
+        return "ролей пока нет!! владелец может добавить их командой +роль название фандом"
+    
+    # группируем по фандомам
+    by_fandom = {}
+    for r in data["roles"]:
+        fandom = r.get("fandom", "без фандома")
+        by_fandom.setdefault(fandom, ).append(r["name"])
+    
+    lines = ["📜 роли чата (по фандомам):\n"]
+    for fandom, names in by_fandom.items():
+        lines.append(f"🎮 {fandom}:")
+        for i, name in enumerate(names, 1):
+            lines.append(f"   {i}. {name}")
+        lines.append("")
+    return "\n".join(lines)
+
+def roles_text_short():
+    if not data["roles"]:
+        return "ролей пока нет!! владелец может добавить их командой +роль название фандом"
     lines = ["📜 роли чата:\n"]
-    for i, role in enumerate(data["roles"], 1):
-        lines.append(f"{i}. {role}")
+    for i, r in enumerate(data["roles"], 1):
+        fandom_part = f" ({r['fandom']})" if r.get("fandom") else ""
+        lines.append(f"{i}. {r['name']}{fandom_part}")
     return "\n".join(lines)
 
 def name_of(user):
@@ -135,8 +159,13 @@ async def start(message: Message):
     await message.answer(WELCOME_TEXT, reply_markup=menu_kb())
 
 @dp.callback_query(F.data == "menu:roles")
-async def menu_roles(cb: CallbackQuery):
-    await cb.message.answer(roles_text())
+async def menu_roles_short(cb: CallbackQuery):
+    await cb.message.answer(roles_text_short())
+    await cb.answer()
+
+@dp.callback_query(F.data == "menu:roles_full")
+async def menu_roles_full(cb: CallbackQuery):
+    await cb.message.answer(roles_text_full())
     await cb.answer()
 
 @dp.callback_query(F.data == "menu:rules")
@@ -165,7 +194,7 @@ async def join_role(message: Message, state: FSMContext):
         return
     await state.update_data(role=message.text)
     await state.set_state(JoinForm.source)
-    await message.answer("2/3. откуда нашёл нас?")
+    await message.answer("2/3. откуда нашёл наш бот?")
 
 @dp.message(JoinForm.source, F.text)
 async def join_source(message: Message, state: FSMContext):
@@ -215,7 +244,7 @@ async def app_ok(cb: CallbackQuery):
     if cb.from_user.id != ADMIN_ID:
         await cb.answer("это может решить только владелец", show_alert=True)
         return
-    uid = cb.data.split(":")[2]
+    uid = cb.data.split(":")
     entry = data["pending"].pop(uid, None)
     save_data()
     try:
@@ -231,7 +260,7 @@ async def app_no(cb: CallbackQuery):
     if cb.from_user.id != ADMIN_ID:
         await cb.answer("это может решить только владелец", show_alert=True)
         return
-    uid = cb.data.split(":")[2]
+    uid = cb.data.split(":")
     data["pending"].pop(uid, None)
     save_data()
     try:
@@ -247,7 +276,7 @@ async def app_no(cb: CallbackQuery):
 @dp.callback_query(F.data == "menu:support")
 async def support_start(cb: CallbackQuery, state: FSMContext):
     await state.set_state(SupportForm.text)
-    await cb.message.answer("напиши сообщение — оно придёт владельцу анонимно. «отмена» — выйти")
+    await cb.message.answer("напиши сообщение — оно придёт владельцу анонимно (без имени). «отмена» — выйти")
     await cb.answer()
 
 @dp.message(SupportForm.text, F.text)
@@ -268,7 +297,7 @@ async def support_text(message: Message, state: FSMContext):
 @dp.callback_query(F.data == "menu:admin")
 async def admin_start(cb: CallbackQuery, state: FSMContext):
     await state.set_state(AdminForm.text)
-    await cb.message.answer("напиши пару слов о себе — почему хочешь стать админом. «отмена» — выйти")
+    await cb.message.answer("напиши пару слов о себе — почему хочешь в админки. «отмена» — выйти")
     await cb.answer()
 
 @dp.message(AdminForm.text, F.text)
@@ -286,7 +315,7 @@ async def admin_text(message: Message, state: FSMContext):
 
 # ---------- фарм ауры ----------
 
-@dp.message(default_state, F.text.regexp(r"^\s*!нафармить\s+ауру\s*$"))
+@dp.message(default_state, F.text.regexp(r"^\s*!нафармить\s+ауру\s*\$"))
 async def farm_aura(message: Message):
     uid = str(message.from_user.id)
     now = time.time()
@@ -311,45 +340,67 @@ async def farm_aura(message: Message):
 
 # ---------- +роль и -роль ----------
 
-@dp.message(default_state, F.text.regexp(r"^\s*\+роль\s+\S.+$"))
+@dp.message(default_state, F.text.regexp(r"^\s*\+роль\s+\S"))
 async def role_add(message: Message):
     if message.from_user.id != ADMIN_ID:
         await message.reply("роли может добавлять только владелец 😌")
         return
-    role_name = message.text.strip()[len("+роль"):].strip()
-    if len(role_name) > 100:
-        role_name = role_name[:100]
-    if role_name in data["roles"]:
-        await message.reply("такая роль уже есть в списке!")
+    
+    # парсим: +роль название фандом
+    # если фандома нет — ставим "без фандома"
+    parts = message.text.strip().split()
+    if len(parts) < 3:
+        await message.reply("формат: +роль название фандом (например: +роль кобени deathnote)")
         return
-    data["roles"].append(role_name)
+    
+    role_name = parts
+    fandom = " ".join(parts[2:])
+    
+    if len(role_name) > 50 or len(fandom) > 50:
+        await message.reply("название и фандом не должны быть длиннее 50 символов")
+        return
+    
+    # проверка на дубликат по названию
+    if any(r["name"] == role_name for r in data["roles"]):
+        await message.reply("роль с таким названием уже есть!")
+        return
+    
+    data["roles"].append({"name": role_name, "fandom": fandom})
     save_data()
-    await message.reply(f"✅ роль «{role_name}» добавлена! всего ролей: {len(data['roles'])}")
+    await message.reply(f"✅ роль «{role_name}» (фандом: {fandom}) добавлена! всего ролей: {len(data['roles'])}")
 
-@dp.message(default_state, F.text.regexp(r"^\s*\+роль\s*$"))
+@dp.message(default_state, F.text.regexp(r"^\s*\+роль\s*\$"))
 async def role_add_empty(message: Message):
     if message.from_user.id != ADMIN_ID:
         await message.reply("роли может добавлять только владелец 😌")
         return
-    await message.reply("напиши так: +роль няша — и роль появится в списке")
+    await message.reply("напиши так: +роль кобени deathnote — и роль появится в списке")
 
-@dp.message(default_state, F.text.regexp(r"^\s*\-роль\s+\S.+$"))
+@dp.message(default_state, F.text.regexp(r"^\s*\-роль\s+\S"))
 async def role_del(message: Message):
     if message.from_user.id != ADMIN_ID:
         await message.reply("роли может убирать только владелец 😌")
         return
-    role_name = message.text.strip()[len("-роль"):].strip()
-    if role_name in data["roles"]:
-        data["roles"].remove(role_name)
-        save_data()
-        await message.reply(f"🗑 роль «{role_name}» убрана из списка")
-    else:
-        await message.reply("такой роли в списке и не было 🤔")
+    
+    parts = message.text.strip().split()
+    if len(parts) < 2:
+        await message.reply("формат: -роль название (например: -роль кобени)")
+        return
+    
+    role_name = parts
+    
+    for i, r in enumerate(data["roles"]):
+        if r["name"] == role_name:
+            removed = data["roles"].pop(i)
+            save_data()
+            await message.reply(f"🗑 роль «{removed['name']}» (фандом: {removed['fandom']}) убрана из списка")
+            return
+    
+    await message.reply("такой роли в списке и не было 🤔")
 
 # ---------- зазыв ----------
 
 def utf16_len(s):
-    # telegram считает смещения упоминаний в единицах utf-16
     return len(s.encode("utf-16-le")) // 2
 
 def remember_member(message: Message):
@@ -360,7 +411,7 @@ def remember_member(message: Message):
             "username": u.username or "",
         }
 
-SUMMON_EMOJI = "👤"  # кликабельный смайлик-упоминание
+SUMMON_EMOJI = "👤"
 
 async def send_summon(message: Message, content: str):
     members = data["members"]
@@ -372,13 +423,13 @@ async def send_summon(message: Message, content: str):
             await message.answer_sticker(data["summon_sticker"])
         except Exception:
             pass
-    step = utf16_len(SUMMON_EMOJI) + 1  # смайлик + пробел
+    step = utf16_len(SUMMON_EMOJI) + 1
     items = list(members.items())
-    chunk_size = 90  # в телеграме не больше 100 упоминаний на сообщение
+    chunk_size = 90
     for start in range(0, len(items), chunk_size):
         chunk = items[start:start + chunk_size]
-        tokens = []
-        entities = []
+        tokens = 
+        entities = 
         pos = 0
         for uid, m in chunk:
             entities.append(MessageEntity(
@@ -433,7 +484,7 @@ async def commands_handler(message: Message):
         if not data["aura"]:
             await message.reply("пока никто не нафармил ауру!! будь первым — !нафармить ауру")
             return
-        place = sorted(data["aura"].items(), key=lambda kv: kv[1]["sum"], reverse=True)
+        place = sorted(data["aura"].items(), key=lambda kv: kv["sum"], reverse=True)
         lines = ["🏆 топ фармеров ауры\n"]
         medals = ["🥇", "🥈", "🥉"]
         for i, (_, e) in enumerate(place[:10]):
@@ -446,7 +497,7 @@ async def commands_handler(message: Message):
         return
 
     if low.startswith("!список ролей"):
-        await message.reply(roles_text())
+        await message.reply(roles_text_full())
         return
 
 # ---------- запоминаем участников группы ----------
@@ -466,4 +517,4 @@ if __name__ == "__main__":
         asyncio.run(main())
     except (KeyboardInterrupt, SystemExit):
         print("Бот остановлен")
-        
+    
