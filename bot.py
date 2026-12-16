@@ -56,7 +56,7 @@ data = load_data()
 
 # ---------- тексты ----------
 WELCOME_TEXT = (
-    "приветик! это бот для вступления в LUMINOUSE FLOOD\n"
+    "приветик! это фандомный бот\n"
     "выбирай, что нужно, кнопками ниже 👇\n"
     "а ещё в чате работают команды (начинаются с !)"
 )
@@ -73,7 +73,7 @@ RULES_TEXT = (
 COMMANDS_TEXT = (
     "⚙️ Команды:\n\n"
     "!правила — показывает правила\n"
-    "!нафармить ауру — выбивает рандомную ауру от 1 до 100000, фармить можно раз в час. Вся аура складывается и по ней считается топ\n"
+    "!нафармить ауру — выбивает рандомную ауру от 1 до 1000000, фармить можно раз в час. Вся аура складывается и по ней считается топ\n"
     "!топ фармеров ауры — показывает топ всех, кто фармил ауру\n"
     "!список ролей — показывает все роли с отдельными по фандомам\n"
     "!зазыв — админ отмечает всех участников смайликами. можно с текстом: !зазыв и текст\n"
@@ -300,6 +300,20 @@ async def admin_text(message: Message, state: FSMContext):
     await message.answer("отправила владельцу с тобой свяжется", reply_markup=menu_kb())
 
 # ---------- фарм ауры ----------
+def roll_aura() -> int:
+    """Неровный разброс: часто 50-60к, 600-700к — редкость."""
+    r = random.random()
+    if r < 0.70:
+        return random.randint(1, 100_000)
+    elif r < 0.92:
+        return random.randint(100_001, 300_000)
+    elif r < 0.985:
+        return random.randint(300_001, 600_000)
+    elif r < 0.998:
+        return random.randint(600_001, 700_000)
+    else:
+        return random.randint(700_001, 1_000_000)
+
 @dp.message(F.text.regexp(r"^\s*!нафармить\s+ауру\s*$"))
 async def farm_aura(message: Message):
     uid = str(message.from_user.id)
@@ -310,8 +324,11 @@ async def farm_aura(message: Message):
         await message.answer(f"⚡ аура пока устала 😴 фармить можно раз в час, попробуй через {mins} мин")
         return
 
-    value = random.randint(1, 100000)
-    entry = data["aura"].get(uid, {"sum": 0, "count": 0, "best": 0, "name": name_of(message.from_user)})
+    value = roll_aura()
+    entry = data["aura"].get(
+        uid,
+        {"sum": 0, "count": 0, "best": 0, "name": name_of(message.from_user)},
+    )
     entry["sum"] += value
     entry["count"] += 1
     entry["best"] = max(entry["best"], value)
@@ -466,11 +483,11 @@ async def commands_handler(message: Message):
         sorted_items = sorted(data["aura"].values(), key=lambda kv: kv["sum"], reverse=True)
         lines = ["🏆 топ фармеров ауры\n"]
         medals = ["🥇", "🥈", "🥉"]
-        for i, e in enumerate(sorted_items[:10]):
+        for i, e in enumerate(sorted_items):
             icon = medals[i] if i < 3 else f"{i+1}."
             lines.append(
                 f"{icon} {e.get('name', 'без имени')} — всего ауры: {e['sum']} | "
-                f"фармил(а): {e['count']} раз(а) | лучшая фарм: {e['best']}"
+                f"фармил(а): {e['count']} раз(а) | лучшая аура: {e['best']}"
             )
         await message.answer("\n".join(lines))
         return
